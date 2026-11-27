@@ -1,0 +1,14 @@
+{
+  "name": "media-carry",
+  "label": "Media Carry",
+  "description": "Hermes Media Carry — the last line holds the picture. Live carry counts, recent events and a safe simulated-forgotten-MEDIA test.",
+  "icon": "Image",
+  "version": "0.1.0",
+  "tab": {
+    "path": "/media-carry",
+    "position": "after:skills"
+  },
+  "entry": "dist/index.js",
+  "css": "dist/style.css",
+  "api": "plugin_api.py"
+}

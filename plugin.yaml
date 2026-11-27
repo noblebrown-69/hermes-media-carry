@@ -1,0 +1,53 @@
+name: media-carry
+version: 0.1.0
+description: >-
+  Hermes Media Carry — the last line holds the picture. If a tool printed a
+  MEDIA:<path> line this turn (for example an image render) and the final
+  reply forgot it, Media Carry appends that exact MEDIA: line as the reply's
+  last line so Desktop, the phone UI and the API show the file. Never invents
+  paths: only files a tool reported this turn that exist on disk and are fresh.
+  Reader tools (skills, search, web, memory, …) are ignored so quoted examples
+  are not attached. Pure stdlib. No model calls, no network.
+author: "@noblebrown-69"
+manifest_version: 2
+api_version: 1
+license: MIT
+homepage: https://github.com/noblebrown-69/hermes-media-carry
+requires_hermes: ">=0.23.0"
+tags:
+  - media
+  - images
+  - hooks
+platforms:
+  - linux
+  - macos
+python_dependencies: []
+provides_hooks:
+  - post_tool_call
+  - transform_llm_output
+provides_tools: []
+config_schema:
+  reader_prefixes:
+    type: list
+    default:
+      - skill
+      - read_
+      - search
+      - session_
+      - memory
+      - web_
+      - browser
+      - fact
+      - todo
+    label: "Reader tool prefixes"
+    description: "Tool-name prefixes that may quote example MEDIA lines; their results are ignored."
+  max_age_seconds:
+    type: int
+    default: 21600
+    label: "Max media age (seconds)"
+    description: "Only files newer than this (default 6 hours) are carried. Stale example paths are ignored."
+  max_keys:
+    type: int
+    default: 200
+    label: "Pending-turn cap"
+    description: "Maximum number of (session, turn) keys kept in memory."
