@@ -1,5 +1,5 @@
 name: media-carry
-version: 0.1.1
+version: 0.1.2
 description: >-
   Hermes Media Carry — the last line holds the picture. If a tool printed a
   MEDIA:<path> line this turn (for example an image render) and the final

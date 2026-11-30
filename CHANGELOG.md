@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.2 — never shadow Hermes modules
+
+- **No more `sys.path` edits.** The dashboard API used to put the plugin folder
+  first on `sys.path` so it could import `hermes_media_carry`, and the root
+  `__init__.py` did the same when loaded as a bare module. In a long-lived
+  dashboard process that let the plugin's `dashboard/`, `tests/` and `scripts/`
+  folders answer later imports of those names. The dashboard now loads the
+  library by path under a private, per-install module name; the plugin entry
+  uses package-relative imports only. The bare-module fallback is gone.
+- **Regression test.** `tests/test_no_shadowing.py` loads the plugin the way the
+  gateway and the dashboard do, in a fresh interpreter, and checks that
+  `sys.path` is untouched and that `cli` and other core names still resolve to
+  Hermes. Static guards fail the build on any importable top-level module or
+  `sys.path` edit in shipped code.
+
 ## 0.1.1 — catalog review fixes
 
 - **Bounded MEDIA scan.** The old single lazy regex rescanned the rest of a

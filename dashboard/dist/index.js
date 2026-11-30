@@ -1,4 +1,4 @@
-/* Hermes Media Carry dashboard — plain IIFE, React from the dashboard SDK. v0.1.0
+/* Hermes Media Carry dashboard — plain IIFE, React from the dashboard SDK. v0.1.2
    Read-only: overview, simulated MEDIA test (temp dir only), artwork. No remote assets. */
 (function () {
   "use strict";

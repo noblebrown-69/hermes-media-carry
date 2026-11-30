@@ -3,7 +3,7 @@
   "label": "Media Carry",
   "description": "Hermes Media Carry — the last line holds the picture. Carry counts and recent events from the gateway and a safe simulated-forgotten-MEDIA test.",
   "icon": "Image",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "tab": {
     "path": "/media-carry",
     "position": "after:skills"

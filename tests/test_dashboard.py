@@ -95,7 +95,7 @@ class DashboardRoutes(DashboardCase):
         o = self.api.overview()
         self.assertTrue(o["ok"])
         self.assertEqual(o["plugin"], "media-carry")
-        self.assertEqual(o["version"], "0.1.1")
+        self.assertEqual(o["version"], "0.1.2")
         self.assertEqual(o["config"]["max_age_seconds"], 21600)
         self.assertEqual(o["config"]["max_keys"], 200)
         self.assertIn("skill", o["config"]["reader_prefixes"])
@@ -173,7 +173,7 @@ class DashboardRoutes(DashboardCase):
         h = self.api.health()
         self.assertTrue(h["ok"])
         self.assertEqual(h["plugin"], "media-carry")
-        self.assertEqual(h["version"], "0.1.1")
+        self.assertEqual(h["version"], "0.1.2")
         self.assertEqual(h["label"], "Hermes Media Carry")
 
 
@@ -194,7 +194,7 @@ class DashboardHTTP(DashboardCase):
         self.assertEqual(b.status_code, 200)
         self.assertEqual(b.headers["content-type"], "image/png")
         self.assertEqual(b.content, (ROOT / "assets" / "banner.png").read_bytes())
-        self.assertEqual(self.client.get("/api/plugins/media-carry/health").json()["version"], "0.1.1")
+        self.assertEqual(self.client.get("/api/plugins/media-carry/health").json()["version"], "0.1.2")
 
     def test_no_write_routes_exposed(self):
         methods = {(sorted(r.methods)[0], r.path) for r in self.api.router.routes}
