@@ -1,16 +1,18 @@
 """Hermes Media Carry dashboard backend — mounted at /api/plugins/media-carry/.
 
-Read-only by design: an overview of in-memory carry stats, a simulated
-forgotten-MEDIA test that uses a TemporaryDirectory (cleaned up, never
-writes into user directories), the banner artwork and a health probe.
-FastAPI ships with the dashboard process; this plugin does not declare it
-as a dependency. The dashboard host scopes each request to the selected
+The hooks fire in the gateway / TUI process, not in this web process, so the
+overview reads the stats they persist to the selected profile's
+``plugin-data/media-carry/events.json`` (see hermes_media_carry/store.py). It
+never writes. The simulated forgotten-MEDIA test runs the real hooks in
+dry-run mode inside a TemporaryDirectory, so it never counts as a carry and
+never writes into user directories. Also: the banner artwork and a health
+probe. FastAPI ships with the dashboard process; this plugin does not declare
+it as a dependency. The dashboard host scopes each request to the selected
 profile and gates it behind dashboard auth.
 """
 from __future__ import annotations
 
 import json
-import os
 import sys
 import tempfile
 import time
@@ -26,29 +28,20 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from hermes_media_carry import __version__, hooks  # noqa: E402
-from hermes_media_carry.config import PLUGIN_ID, Settings, load_settings, settings_from_hermes  # noqa: E402
+from hermes_media_carry import __version__, hooks, store  # noqa: E402
+from hermes_media_carry.config import PLUGIN_ID, Settings, settings_from_hermes  # noqa: E402
 
 BANNER_PATH = _ROOT / "assets" / "banner.png"
 
 
 def _settings() -> Settings:
-    try:
-        from hermes_cli.config import load_config_readonly
-        cfg = load_config_readonly() or {}
-    except Exception:
-        return settings_from_hermes()
-    entries = ((cfg.get("plugins") or {}).get("entries") or {})
-    raw = (entries.get(PLUGIN_ID) or {}).get("settings") or {}
-    if not isinstance(raw, dict):
-        raw = {}
-    return load_settings(overrides=raw)
+    return settings_from_hermes()
 
 
 def overview() -> Dict[str, Any]:
     cfg = _settings()
-    events = hooks.recent_events()
-    # Basenames only — never echo full paths from the live session into the UI.
+    state = store.load()
+    # Basenames only — never echo full paths from a live session into the UI.
     history = [
         {
             "action": ev.get("action"),
@@ -56,7 +49,7 @@ def overview() -> Dict[str, Any]:
             "reason": ev.get("reason"),
             "age_seconds": round(time.time() - float(ev["ts"]), 1) if ev.get("ts") else None,
         }
-        for ev in events
+        for ev in state["history"][-20:]
     ]
     return {
         "ok": True,
@@ -64,11 +57,13 @@ def overview() -> Dict[str, Any]:
         "version": __version__,
         "config": {
             "reader_prefixes": list(cfg.reader_prefixes),
+            "confined_prefixes": list(cfg.confined_prefixes),
+            "media_roots": len(cfg.media_roots),
             "max_age_seconds": cfg.max_age_seconds,
             "max_keys": cfg.max_keys,
         },
-        "pending_turns": hooks.pending_count(),
-        "stats": hooks.stats(),
+        "stats": state["stats"],
+        "last_event_ts": state["updated"],
         "history": history,
     }
 
@@ -81,13 +76,12 @@ def overview_route() -> Dict[str, Any]:
 def run_test() -> Dict[str, Any]:
     """Simulate a tool that printed MEDIA:<path> and a reply that forgot it.
 
-    Uses a TemporaryDirectory that is always cleaned up. Nothing is written
-    under the user's home, plugin folder or a configured media directory.
+    Runs the real hooks under ``hooks.dry_run()`` so nothing reaches the shared
+    stats file, inside a TemporaryDirectory that is always cleaned up.
     """
     cfg = _settings()
-    before_stats = hooks.stats()
     sid, tid = "dashboard-test", f"t-{time.time_ns()}"
-    with tempfile.TemporaryDirectory(prefix="media-carry-test-") as tmp:
+    with hooks.dry_run(), tempfile.TemporaryDirectory(prefix="media-carry-test-") as tmp:
         image = Path(tmp) / "forgotten.png"
         image.write_bytes(b"\x89PNG\r\n\x1a\n")
         result = json.dumps({"output": f"render done\nMEDIA:{image}\n", "exit_code": 0})
@@ -100,18 +94,14 @@ def run_test() -> Dict[str, Any]:
             turn_id=tid,
             settings=cfg,
         )
-        carried = isinstance(reply, str) and reply.endswith("\n\nMEDIA:" + str(image))
-        still_in_tmp = image.is_file()
+    carried = isinstance(reply, str) and reply.endswith("\n\nMEDIA:" + str(image))
     return {
         "ok": carried,
         "dry_run": True,
         "carried": carried,
-        "tmp_exists_after": Path(tmp).exists() if tmp else False,
-        "file_left_behind": still_in_tmp and Path(tmp).exists(),
-        "reply_tail": (reply or "").splitlines()[-1] if reply else "",
-        "stats_delta": {
-            key: hooks.stats()[key] - before_stats.get(key, 0) for key in hooks.stats()
-        },
+        "tmp_exists_after": Path(tmp).exists(),
+        "file_left_behind": image.exists(),
+        "reply_tail": reply.splitlines()[-1] if carried else "",
     }
 
 

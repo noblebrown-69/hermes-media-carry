@@ -1,5 +1,5 @@
 name: media-carry
-version: 0.1.0
+version: 0.1.1
 description: >-
   Hermes Media Carry — the last line holds the picture. If a tool printed a
   MEDIA:<path> line this turn (for example an image render) and the final
@@ -7,7 +7,9 @@ description: >-
   last line so Desktop, the phone UI and the API show the file. Never invents
   paths: only files a tool reported this turn that exist on disk and are fresh.
   Reader tools (skills, search, web, memory, …) are ignored so quoted examples
-  are not attached. Pure stdlib. No model calls, no network.
+  are not attached, and shell or MCP output is carried only from Hermes' media
+  folders or folders you list in media_roots. Pure stdlib. No model calls, no
+  network.
 author: "@noblebrown-69"
 manifest_version: 2
 api_version: 1
@@ -41,6 +43,18 @@ config_schema:
       - todo
     label: "Reader tool prefixes"
     description: "Tool-name prefixes that may quote example MEDIA lines; their results are ignored."
+  confined_prefixes:
+    type: list
+    default:
+      - terminal
+      - mcp_
+    label: "Confined tool prefixes"
+    description: "Tools whose free-text output may name any file (shell, MCP). Their MEDIA paths are carried only from Hermes' media folders or media_roots. An empty list turns the check off."
+  media_roots:
+    type: list
+    default: []
+    label: "Extra media folders"
+    description: "Absolute folders (~ allowed) that confined tools may carry media from, in addition to Hermes' own cache folders. Symlinks are resolved before the check."
   max_age_seconds:
     type: int
     default: 21600

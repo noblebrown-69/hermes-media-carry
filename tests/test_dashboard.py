@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT
+from helpers import EVENTS_FILE, ROOT, clear_events
 
 DASH = ROOT / "dashboard"
 
@@ -62,6 +62,7 @@ class DashboardCase(unittest.TestCase):
     def setUp(self):
         from hermes_media_carry import hooks
         hooks.reset_state()
+        clear_events()
         self.settings = {
             "reader_prefixes": ["skill", "read_", "search", "session_", "memory", "web_", "browser", "fact", "todo"],
             "max_age_seconds": 21600,
@@ -94,13 +95,30 @@ class DashboardRoutes(DashboardCase):
         o = self.api.overview()
         self.assertTrue(o["ok"])
         self.assertEqual(o["plugin"], "media-carry")
-        self.assertEqual(o["version"], "0.1.0")
+        self.assertEqual(o["version"], "0.1.1")
         self.assertEqual(o["config"]["max_age_seconds"], 21600)
         self.assertEqual(o["config"]["max_keys"], 200)
         self.assertIn("skill", o["config"]["reader_prefixes"])
         self.assertEqual(o["stats"]["carried"], 0)
-        self.assertEqual(o["pending_turns"], 0)
+        self.assertEqual(o["config"]["confined_prefixes"], ["terminal", "mcp_"])
+        self.assertEqual(o["config"]["media_roots"], 0)
+        self.assertNotIn("pending_turns", o)  # per-process state the web process cannot see
         self.assertEqual(o["history"], [])
+
+    def test_overview_shows_carries_persisted_by_the_hook_process(self):
+        # The hooks run in the gateway; simulate that by writing through the store directly
+        # (a different module instance than any hooks the dashboard imported).
+        import time as _time
+        from hermes_media_carry import store
+        store.append([
+            {"action": "carried", "basename": "render.png", "reason": "appended", "ts": _time.time()},
+            {"action": "root_skipped", "basename": "private.png", "reason": "outside", "ts": _time.time()},
+        ])
+        o = self.api.overview()
+        self.assertEqual(o["stats"]["carried"], 1)
+        self.assertEqual(o["stats"]["root_skipped"], 1)
+        self.assertEqual([h["basename"] for h in o["history"]], ["render.png", "private.png"])
+        self.assertIsNotNone(o["last_event_ts"])
 
     def test_overview_reads_plugin_settings(self):
         self.settings["max_age_seconds"] = 60
@@ -128,7 +146,9 @@ class DashboardRoutes(DashboardCase):
         self.assertFalse(r["file_left_behind"])
         self.assertTrue(r["reply_tail"].startswith("MEDIA:"))
         self.assertTrue(r["reply_tail"].endswith("forgotten.png"))
-        self.assertEqual(r["stats_delta"]["carried"], 1)
+        # Dry run: the simulation never counts as a real carry.
+        self.assertFalse(EVENTS_FILE.exists())
+        self.assertEqual(self.api.overview()["stats"]["carried"], 0)
         # Temporary prefix must not remain in /tmp (best-effort: no leftover named dirs).
         import tempfile, os
         leftovers = [
@@ -153,7 +173,7 @@ class DashboardRoutes(DashboardCase):
         h = self.api.health()
         self.assertTrue(h["ok"])
         self.assertEqual(h["plugin"], "media-carry")
-        self.assertEqual(h["version"], "0.1.0")
+        self.assertEqual(h["version"], "0.1.1")
         self.assertEqual(h["label"], "Hermes Media Carry")
 
 
@@ -174,7 +194,7 @@ class DashboardHTTP(DashboardCase):
         self.assertEqual(b.status_code, 200)
         self.assertEqual(b.headers["content-type"], "image/png")
         self.assertEqual(b.content, (ROOT / "assets" / "banner.png").read_bytes())
-        self.assertEqual(self.client.get("/api/plugins/media-carry/health").json()["version"], "0.1.0")
+        self.assertEqual(self.client.get("/api/plugins/media-carry/health").json()["version"], "0.1.1")
 
     def test_no_write_routes_exposed(self):
         methods = {(sorted(r.methods)[0], r.path) for r in self.api.router.routes}

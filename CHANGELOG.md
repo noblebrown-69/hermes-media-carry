@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.1 — catalog review fixes
+
+- **Bounded MEDIA scan.** The old single lazy regex rescanned the rest of a
+  whitespace-free run from every `MEDIA:` and went quadratic (about 25 s on a
+  200 KB `MEDIA:/` run). The scan is now one linear pass, paths are capped at
+  1024 characters, and a result with more than 50 `MEDIA:` markers is skipped.
+  Timing tests cover 200 KB inputs.
+- **Dashboard sees real carries.** The hooks persist counters and the last 50
+  events (basenames only) to `plugin-data/media-carry/events.json` under the
+  active profile (flock + atomic replace, best effort, never breaks a hook).
+  The dashboard reads that file instead of its own process memory. The
+  "Pending turns" tile, which only the gateway process could know, is replaced
+  by an "Outside media folders" count.
+- **Simulate is a dry run.** The dashboard test no longer adds to the counters.
+- **Shell and MCP output confined.** New `confined_prefixes` (default
+  `terminal`, `mcp_`) and `media_roots` settings: those tools' paths are
+  carried only from Hermes' media cache folders or `media_roots`, after
+  resolving symlinks. If you carry renders from your own shell script, add its
+  output folder to `media_roots`.
+
 ## 0.1.0 — first release
 
 - Two hooks: `post_tool_call` records fresh `MEDIA:<path>` lines from non-reader

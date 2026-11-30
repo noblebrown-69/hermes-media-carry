@@ -8,9 +8,9 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import ROOT  # noqa: F401 — puts the plugin on sys.path
+from helpers import EVENTS_FILE, HERMES_HOME, clear_events  # sets sys.path and HERMES_HOME first
 
-from hermes_media_carry import hooks
+from hermes_media_carry import hooks, store
 from hermes_media_carry.config import Settings, load_settings
 
 
@@ -30,9 +30,11 @@ def _result(*paths: str) -> str:
 class HookTests(unittest.TestCase):
     def setUp(self):
         hooks.reset_state()
+        clear_events()
         self.tmp = tempfile.TemporaryDirectory(prefix="mc-test-")
         self.addCleanup(self.tmp.cleanup)
-        self.cfg = load_settings()
+        # The temp folder is a configured media root so terminal-sourced paths stay carryable.
+        self.cfg = load_settings(overrides={"media_roots": [self.tmp.name]})
 
     def test_appends_missing(self):
         img = _png(self.tmp.name)
@@ -113,7 +115,7 @@ class HookTests(unittest.TestCase):
 
     def test_missing_file_ignored(self):
         hooks.on_post_tool_call(result="MEDIA:/nope/x.png", session_id="s", turn_id="t5",
-                                tool_name="terminal", settings=self.cfg)
+                                tool_name="image_render", settings=self.cfg)
         self.assertIsNone(hooks.on_transform_llm_output(response_text="hi", session_id="s", turn_id="t5"))
         self.assertEqual(hooks.stats()["missing_skipped"], 1)
 
@@ -159,6 +161,169 @@ class HookTests(unittest.TestCase):
                                 tool_name="image_render", settings=self.cfg)
         out = hooks.on_transform_llm_output(response_text="ok", session_id="s", turn_id="later")
         self.assertTrue(out.endswith("\n\nMEDIA:" + img))
+
+
+class ScanTests(unittest.TestCase):
+    """Teknium review point 1: the MEDIA scan must stay linear on hostile input."""
+
+    def test_200kb_marker_run_is_fast(self):
+        blob = "MEDIA:/" * (200_000 // len("MEDIA:/"))
+        start = time.perf_counter()
+        self.assertEqual(hooks.media_paths(blob), [])
+        self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_200kb_path_run_without_extension_is_fast(self):
+        blob = "MEDIA:/" + "a" * 200_000
+        start = time.perf_counter()
+        self.assertEqual(hooks.media_paths(blob), [])
+        self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_200kb_flood_through_the_hook_is_fast_and_ignored(self):
+        hooks.reset_state()
+        blob = json.dumps({"output": "MEDIA:/" * (200_000 // 7)})
+        start = time.perf_counter()
+        hooks.on_post_tool_call(result=blob, session_id="s", turn_id="t", tool_name="image_render",
+                                settings=load_settings())
+        self.assertLess(time.perf_counter() - start, 1.0)
+        self.assertEqual(hooks.pending_count(), 0)
+
+    def test_lazy_semantics_kept(self):
+        self.assertEqual(hooks.media_paths("MEDIA:/a/b.png,MEDIA:/c/d.jpg)"), ["/a/b.png", "/c/d.jpg"])
+        self.assertEqual(hooks.media_paths("MEDIA:/x.png.bak"), ["/x.png"])
+        self.assertEqual(hooks.media_paths("MEDIA:relative.png MEDIA:/.png"), [])
+
+    def test_path_length_cap(self):
+        ok = "/" + "d" * 1000 + ".png"
+        too_long = "/" + "d" * 1100 + ".png"
+        self.assertEqual(hooks.media_paths(f"MEDIA:{ok}"), [ok])
+        self.assertEqual(hooks.media_paths(f"MEDIA:{too_long}"), [])
+
+    def test_result_with_more_than_50_markers_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            imgs = [_png(tmp, f"{i}.png") for i in range(51)]
+            cfg = load_settings()
+            hooks.reset_state()
+            hooks.on_post_tool_call(result=_result(*imgs), session_id="s", turn_id="flood",
+                                    tool_name="image_render", settings=cfg)
+            self.assertIsNone(hooks.on_transform_llm_output(response_text="x", session_id="s", turn_id="flood"))
+            hooks.on_post_tool_call(result=_result(*imgs[:50]), session_id="s", turn_id="ok",
+                                    tool_name="image_render", settings=cfg)
+            out = hooks.on_transform_llm_output(response_text="x", session_id="s", turn_id="ok")
+            self.assertTrue(out.endswith("MEDIA:" + imgs[49]))
+
+
+class ConfinedToolTests(unittest.TestCase):
+    """Recommended point: shell / MCP text may only carry from media folders."""
+
+    def setUp(self):
+        hooks.reset_state()
+        self.tmp = tempfile.TemporaryDirectory(prefix="mc-conf-")
+        self.addCleanup(self.tmp.cleanup)
+
+    def _carried(self, path: str, tool: str, cfg: Settings, turn: str) -> bool:
+        hooks.on_post_tool_call(result=f"MEDIA:{path}", session_id="s", turn_id=turn, tool_name=tool, settings=cfg)
+        return hooks.on_transform_llm_output(response_text="r", session_id="s", turn_id=turn) is not None
+
+    def test_terminal_path_outside_media_folders_is_refused(self):
+        img = _png(self.tmp.name, "private.png")
+        cfg = load_settings()
+        self.assertFalse(self._carried(img, "terminal", cfg, "t1"))
+        self.assertFalse(self._carried(img, "mcp_files_read", cfg, "t2"))
+        self.assertEqual(hooks.stats()["root_skipped"], 2)
+        self.assertTrue(self._carried(img, "image_render", cfg, "t3"))  # not a confined tool
+
+    def test_hermes_cache_folder_is_allowed(self):
+        cache = HERMES_HOME / "cache" / "images"
+        cache.mkdir(parents=True, exist_ok=True)
+        img = _png(str(cache), "mcp-render.png")
+        self.addCleanup(os.unlink, img)
+        self.assertTrue(self._carried(img, "mcp_comfy_render", load_settings(), "t4"))
+
+    def test_media_roots_allow_and_symlinks_are_resolved(self):
+        roots = os.path.join(self.tmp.name, "renders")
+        os.mkdir(roots)
+        outside = os.path.join(self.tmp.name, "secret")
+        os.mkdir(outside)
+        cfg = load_settings(overrides={"media_roots": [roots]})
+        self.assertTrue(self._carried(_png(roots, "ok.png"), "terminal", cfg, "t5"))
+        link = os.path.join(roots, "link.png")
+        os.symlink(_png(outside, "private.png"), link)
+        self.assertFalse(self._carried(link, "terminal", cfg, "t6"))
+        dotdot = os.path.join(roots, "..", "secret", "private.png")
+        self.assertFalse(self._carried(dotdot, "terminal", cfg, "t7"))
+
+    def test_prefix_sibling_folder_is_not_inside_root(self):
+        roots = os.path.join(self.tmp.name, "out")
+        sibling = os.path.join(self.tmp.name, "out-private")
+        os.mkdir(roots)
+        os.mkdir(sibling)
+        cfg = load_settings(overrides={"media_roots": [roots]})
+        self.assertFalse(self._carried(_png(sibling), "terminal", cfg, "t8"))
+
+    def test_empty_confined_list_turns_the_check_off(self):
+        cfg = load_settings(overrides={"confined_prefixes": []})
+        self.assertEqual(cfg.confined_prefixes, ())
+        self.assertTrue(self._carried(_png(self.tmp.name), "terminal", cfg, "t9"))
+
+    def test_settings_parse_roots(self):
+        cfg = load_settings(overrides={"media_roots": "~/renders, relative/dir, /abs"})
+        self.assertEqual(cfg.media_roots, (os.path.expanduser("~/renders"), "/abs"))
+        self.assertEqual(load_settings().confined_prefixes, ("terminal", "mcp_"))
+
+
+class PersistedStatsTests(unittest.TestCase):
+    """Teknium review point 2: hooks persist stats for the dashboard process."""
+
+    def setUp(self):
+        hooks.reset_state()
+        clear_events()
+        self.tmp = tempfile.TemporaryDirectory(prefix="mc-store-")
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_hooks_write_events_json_under_plugin_data(self):
+        img = _png(self.tmp.name, "shown.png")
+        hooks.on_post_tool_call(result=_result(img), session_id="s", turn_id="p1",
+                                tool_name="image_render", settings=load_settings())
+        hooks.on_transform_llm_output(response_text="r", session_id="s", turn_id="p1")
+        raw = json.loads(EVENTS_FILE.read_text())
+        self.assertEqual(raw["stats"]["carried"], 1)
+        self.assertEqual(raw["history"][-1]["basename"], "shown.png")
+        self.assertNotIn(self.tmp.name, EVENTS_FILE.read_text())  # basenames only, no full paths
+        self.assertNotIn('"s"', EVENTS_FILE.read_text())  # no session ids
+        # A fresh reader (the dashboard process) sees the same numbers.
+        self.assertEqual(store.load()["stats"]["carried"], 1)
+
+    def test_dry_run_does_not_persist(self):
+        img = _png(self.tmp.name)
+        with hooks.dry_run():
+            hooks.on_post_tool_call(result=_result(img), session_id="s", turn_id="d1",
+                                    tool_name="image_render", settings=load_settings())
+            self.assertIsNotNone(hooks.on_transform_llm_output(response_text="r", session_id="s", turn_id="d1"))
+        self.assertFalse(EVENTS_FILE.exists())
+
+    def test_counts_accumulate_and_history_is_capped(self):
+        store.append([{"action": "carried", "basename": f"{i}.png", "reason": "", "ts": time.time()}
+                      for i in range(store.HISTORY_CAP + 10)])
+        store.append([{"action": "root_skipped", "basename": "x.png", "reason": "", "ts": time.time()}])
+        state = store.load()
+        self.assertEqual(state["stats"]["carried"], store.HISTORY_CAP + 10)
+        self.assertEqual(state["stats"]["root_skipped"], 1)
+        self.assertEqual(len(state["history"]), store.HISTORY_CAP)
+
+    def test_corrupt_file_reads_as_zero_and_is_repaired(self):
+        EVENTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        EVENTS_FILE.write_text("{not json")
+        self.assertEqual(store.load()["stats"]["carried"], 0)
+        store.append([{"action": "carried", "basename": "a.png", "reason": "", "ts": time.time()}])
+        self.assertEqual(store.load()["stats"]["carried"], 1)
+
+    def test_every_hook_action_is_a_stat_key(self):
+        import inspect
+        src = inspect.getsource(hooks)
+        import re as _re
+        actions = set(_re.findall(r'_event\("([a-z_]+)"', src))
+        self.assertTrue(actions)
+        self.assertLessEqual(actions, set(store.STAT_KEYS))
 
 
 if __name__ == "__main__":

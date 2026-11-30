@@ -111,7 +111,7 @@
     var cfg = (data && data.config) || {};
     var history = (data && data.history) || [];
     var carried = st.carried || 0;
-    var skipped = (st.reader_skipped || 0) + (st.stale_skipped || 0) + (st.missing_skipped || 0);
+    var skipped = (st.reader_skipped || 0) + (st.stale_skipped || 0) + (st.missing_skipped || 0) + (st.root_skipped || 0);
 
     return el("div", { className: "mediacarry-page" },
       el("div", { className: "mediacarry-top" },
@@ -132,34 +132,37 @@
               busy === "refresh" ? "Refreshing…" : "Refresh status")),
           err ? el("p", { className: "mediacarry-error", role: "alert" }, err) : null)),
       el("div", { className: "mediacarry-pills" },
-        el(Pill, { label: "Carried", value: String(carried), tone: carried ? "good" : "", sub: "appended this process" }),
+        el(Pill, { label: "Carried", value: String(carried), tone: carried ? "good" : "", sub: "appended by the hooks" }),
         el(Pill, { label: "Already present", value: String(st.already_present || 0), sub: "reply already had the line" }),
         el(Pill, { label: "Skipped", value: String(skipped),
                    sub: "reader " + (st.reader_skipped || 0) + " · stale " + (st.stale_skipped || 0) + " · missing " + (st.missing_skipped || 0) }),
-        el(Pill, { label: "Pending turns", value: String((data && data.pending_turns) || 0), sub: "waiting for a reply" })),
+        el(Pill, { label: "Outside media folders", value: String(st.root_skipped || 0), sub: "shell / MCP paths not carried" })),
       el("div", { className: "mediacarry-grid" },
-        el(Card, { title: "Event counts", hint: "this process, in memory" },
+        el(Card, { title: "Event counts", hint: "this profile, from plugin-data" },
           el(Bars, { rows: [
             ["carried", st.carried || 0, "good"],
             ["already present", st.already_present || 0, "calm"],
             ["reader skip", st.reader_skipped || 0, ""],
             ["stale skip", st.stale_skipped || 0, ""],
-            ["missing skip", st.missing_skipped || 0, "bad"]
+            ["missing skip", st.missing_skipped || 0, "bad"],
+            ["outside folders", st.root_skipped || 0, ""]
           ], empty: "No events yet." })),
         el(Card, { title: "Configuration", hint: "plugins.entries.media-carry.settings" },
           el("dl", { className: "mediacarry-dl" },
             el("dt", null, "Max age"), el("dd", null, String(cfg.max_age_seconds || 0) + " s"),
             el("dt", null, "Pending cap"), el("dd", null, String(cfg.max_keys || 0)),
-            el("dt", null, "Reader prefixes"), el("dd", null, (cfg.reader_prefixes || []).join(", ") || "defaults"))),
+            el("dt", null, "Reader prefixes"), el("dd", null, (cfg.reader_prefixes || []).join(", ") || "defaults"),
+            el("dt", null, "Confined prefixes"), el("dd", null, (cfg.confined_prefixes || []).join(", ") || "none"),
+            el("dt", null, "Extra media folders"), el("dd", null, String(cfg.media_roots || 0)))),
         el(Card, { title: "Recent events", hint: "basenames only", wide: true },
           history.length ? el("ul", { className: "mediacarry-events" }, history.slice().reverse().map(function (ev, i) {
             var tone = ev.action === "carried" ? "good" : (ev.action === "missing_skipped" ? "bad" : (String(ev.action || "").indexOf("skip") >= 0 ? "warn" : ""));
             return el("li", { key: i, className: tone },
               el("span", { className: "mediacarry-mono" }, ev.action || ""), " ", ev.basename || "", ev.reason ? " — " + ev.reason : "");
-          })) : el("p", { className: "mediacarry-muted" }, "Nothing carried or skipped yet this process.")),
+          })) : el("p", { className: "mediacarry-muted" }, "Nothing carried or skipped yet in this profile.")),
         test ? el(Card, { title: "Simulation", hint: "temporary folder, cleaned up", wide: true },
           el("p", { className: test.carried ? "mediacarry-muted" : "mediacarry-error" },
-            test.carried ? "The forgotten MEDIA line was appended, and the temporary folder was removed."
+            test.carried ? "The forgotten MEDIA line was appended (dry run: not counted), and the temporary folder was removed."
                          : "The simulation did not append a MEDIA line."),
           el("pre", { className: "mediacarry-pre" },
             "carried=" + String(!!test.carried)

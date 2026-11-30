@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 from .hooks import (  # noqa: F401
     carry,
+    dry_run,
     media_paths,
     on_post_tool_call,
     on_transform_llm_output,
